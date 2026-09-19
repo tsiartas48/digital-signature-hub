@@ -37,8 +37,95 @@ class TempTokenResponse(BaseModel):
 class UserResponse(BaseModel):
     id: str
     email: str
+    phone_number: Optional[str] = None
     role: str
+    is_active: bool
     created_at: datetime
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def convert_uuid(cls, v):
+        return str(v)
+
+    class Config:
+        from_attributes = True
+
+
+class UserAdminCreate(BaseModel):
+    email: EmailStr
+    password: str
+    phone_number: Optional[str] = None
+    role: str = "signer"
+
+
+class UserAdminUpdate(BaseModel):
+    phone_number: Optional[str] = None
+    role: Optional[str] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = None
+
+
+# ---------- CUSTOMER ----------
+
+class CustomerCreate(BaseModel):
+    name: str
+    identification_number: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone_number: Optional[str] = None
+    address: Optional[str] = None
+
+
+class CustomerUpdate(BaseModel):
+    name: Optional[str] = None
+    identification_number: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone_number: Optional[str] = None
+    address: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class CustomerResponse(BaseModel):
+    id: str
+    name: str
+    identification_number: Optional[str] = None
+    email: Optional[str] = None
+    phone_number: Optional[str] = None
+    address: Optional[str] = None
+    is_active: bool
+    created_at: datetime
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def convert_uuid(cls, v):
+        return str(v)
+
+    class Config:
+        from_attributes = True
+
+
+# ---------- ADMIN SETTINGS ----------
+
+class AdminSettingsUpdate(BaseModel):
+    timestamp_enabled: Optional[bool] = None
+    tsa_url: Optional[str] = None
+    tsa_username: Optional[str] = None
+    tsa_password: Optional[str] = None
+    certificate_common_name: Optional[str] = None
+    certificate_organization: Optional[str] = None
+    certificate_country: Optional[str] = None
+    certificate_valid_days: Optional[int] = None
+
+
+class AdminSettingsResponse(BaseModel):
+    id: str
+    timestamp_enabled: bool
+    tsa_url: Optional[str] = None
+    tsa_username: Optional[str] = None
+    certificate_common_name: Optional[str] = None
+    certificate_organization: Optional[str] = None
+    certificate_country: Optional[str] = None
+    certificate_valid_days: int
+    updated_at: Optional[datetime] = None
 
     @field_validator("id", mode="before")
     @classmethod
@@ -54,6 +141,7 @@ class UserResponse(BaseModel):
 class EnvelopeCreate(BaseModel):
     title: str
     reference_code: str
+    customer_id: str
 
 
 class EnvelopeResponse(BaseModel):
@@ -62,11 +150,13 @@ class EnvelopeResponse(BaseModel):
     reference_code: str
     status: str
     created_at: datetime
+    customer_id: Optional[str] = None
+    customer: Optional[CustomerResponse] = None
 
-    @field_validator("id", mode="before")
+    @field_validator("id", "customer_id", mode="before")
     @classmethod
     def convert_uuid(cls, v):
-        return str(v)
+        return str(v) if v is not None else v
 
     class Config:
         from_attributes = True
@@ -79,6 +169,7 @@ class DocumentResponse(BaseModel):
     filename: str
     file_path: str
     signed_file_path: Optional[str] = None
+    pades_signed: bool = False
     page_count: Optional[int] = None
     created_at: datetime
 

@@ -1,6 +1,7 @@
 import os
 import shutil
 import hashlib
+import logging
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from fastapi.responses import FileResponse
@@ -8,7 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.auth_deps import get_current_user, require_admin
-from app.models.models import User, Envelope, Document, EnvelopeRecipient, Signature, AuditLog, OtpVerification
+from app.models.models import (
+    User, Envelope, Document, EnvelopeRecipient, Signature, AuditLog,
+    OtpVerification, Customer, AdminSettings,
+)
 from app.schemas.schemas import (
     EnvelopeCreate, EnvelopeResponse, DocumentResponse,
     RecipientCreate, RecipientResponse, SignatureResponse,
@@ -17,11 +21,13 @@ from app.schemas.schemas import (
 from app.services.email_service import send_recipient_notification_email, send_otp_email
 from app.services.otp_service import generate_otp_code, hash_otp, get_otp_expiry
 from app.services.pdf_seal_service import create_sealed_pdf
+from app.services.pades_signing_service import apply_pades_signature
 import base64
 from io import BytesIO
 from reportlab.lib.utils import ImageReader
 
 router = APIRouter(prefix="/envelopes", tags=["Envelopes"])
+logger = logging.getLogger(__name__)
 
 UPLOAD_DIR = "uploads"
 
@@ -60,6 +66,7 @@ def generate_sealed_documents(db: Session, envelope: Envelope):
     του envelope, μόλις αυτό ολοκληρωθεί (status == completed)."""
     documents = db.query(Document).filter(Document.envelope_id == envelope.id).all()
     recipients = db.query(EnvelopeRecipient).filter(EnvelopeRecipient.envelope_id == envelope.id).all()
+    admin_settings = db.query(AdminSettings).first()
 
     combined_file_hashes = "|".join(sorted(doc.file_hash or "" for doc in documents))
 
@@ -107,8 +114,32 @@ def generate_sealed_documents(db: Session, envelope: Envelope):
         signed_filename = f"signed_{document.filename}"
         output_path = os.path.join(envelope_folder, signed_filename)
         try:
-            create_sealed_pdf(document.file_path, envelope, signatures_info, output_path)
+            create_sealed_pdf(document.file_path, envelope, signatures_info, output_path, admin_settings)
             document.signed_file_path = output_path
+
+            # Πάνω στο ήδη οπτικά σφραγισμένο PDF, εφαρμόζουμε επιπλέον μια
+            # πραγματική, ενσωματωμένη ψηφιακή υπογραφή PDF (PAdES-B-B/B-T),
+            # ώστε το τελικό αρχείο να φέρει και τεχνική κρυπτογραφική
+            # υπογραφή, ορατή στο Signature Panel εφαρμογών όπως το Adobe
+            # Acrobat. Τυχόν αποτυχία (π.χ. μη διαθέσιμο TSA/δίκτυο) δεν
+            # μπλοκάρει την ολοκλήρωση του envelope — το έγγραφο παραμένει
+            # έγκυρο με μόνο την οπτική σφραγίδα.
+            pades_temp_path = output_path + ".pades.tmp"
+            try:
+                apply_pades_signature(
+                    output_path,
+                    pades_temp_path,
+                    signer_name="Digital Signature Hub System",
+                    reason=f"Ηλεκτρονική επισφράγιση εγγράφου - {envelope.reference_code}",
+                    location="Greece",
+                )
+                os.replace(pades_temp_path, output_path)
+                document.pades_signed = True
+            except Exception as pades_error:
+                logger.warning(f"⚠️ Αποτυχία εφαρμογής PAdES υπογραφής για {output_path}: {pades_error}")
+                document.pades_signed = False
+                if os.path.exists(pades_temp_path):
+                    os.remove(pades_temp_path)
         except Exception as e:
             print(f"❌ Σφάλμα δημιουργίας σφραγισμένου PDF: {e}")
 
@@ -128,8 +159,17 @@ def create_envelope(
     if existing:
         raise HTTPException(status_code=400, detail="Ο κωδικός αναφοράς χρησιμοποιείται ήδη.")
 
+    customer = (
+        db.query(Customer)
+        .filter(Customer.id == data.customer_id, Customer.created_by == current_user.id)
+        .first()
+    )
+    if not customer:
+        raise HTTPException(status_code=404, detail="Ο πελάτης δεν βρέθηκε.")
+
     envelope = Envelope(
         created_by=current_user.id,
+        customer_id=customer.id,
         title=data.title,
         reference_code=data.reference_code,
         status="pending",

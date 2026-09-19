@@ -26,10 +26,6 @@ def register(user_data: UserRegister, db: Session = Depends(get_db)):
     if existing_user:
         raise HTTPException(status_code=400, detail="Το email χρησιμοποιείται ήδη.")
 
-@router.get("/me", response_model=UserResponse)
-def get_me(current_user: User = Depends(get_current_user)):
-    return current_user
-
     new_user = User(
         email=user_data.email,
         password_hash=hash_password(user_data.password),
@@ -42,11 +38,19 @@ def get_me(current_user: User = Depends(get_current_user)):
     return new_user
 
 
+@router.get("/me", response_model=UserResponse)
+def get_me(current_user: User = Depends(get_current_user)):
+    return current_user
+
+
 @router.post("/login", response_model=TempTokenResponse)
 def login(credentials: UserLogin, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == credentials.email).first()
     if not user or not verify_password(credentials.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Λάθος email ή κωδικός.")
+
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Ο λογαριασμός έχει απενεργοποιηθεί.")
 
     otp_code = generate_otp_code()
     otp_entry = OtpVerification(

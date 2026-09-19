@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from app.core.database import engine
-from app.routers import auth, envelopes
+from app.routers import auth, envelopes, customers, users, settings
 
 app = FastAPI(title="Digital Signature Hub API")
 
@@ -16,6 +16,9 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(envelopes.router)
+app.include_router(customers.router)
+app.include_router(users.router)
+app.include_router(settings.router)
 
 
 @app.get("/health")

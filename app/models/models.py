@@ -20,11 +20,13 @@ class User(Base):
     password_hash = Column(Unicode(255), nullable=False)
     phone_number = Column(Unicode(20), nullable=True)
     role = Column(Unicode(20), nullable=False, default="signer")
+    is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     envelopes_created = relationship("Envelope", back_populates="creator")
     recipient_entries = relationship("EnvelopeRecipient", back_populates="user")
     otp_verifications = relationship("OtpVerification", back_populates="user")
+    customers_created = relationship("Customer", back_populates="creator")
 
 
 class OtpVerification(Base):
@@ -44,17 +46,36 @@ class OtpVerification(Base):
     user = relationship("User", back_populates="otp_verifications")
 
 
+class Customer(Base):
+    __tablename__ = "customers"
+
+    id = Column(UNIQUEIDENTIFIER, primary_key=True, default=generate_uuid)
+    created_by = Column(UNIQUEIDENTIFIER, ForeignKey("users.id"), nullable=False)
+    name = Column(Unicode(255), nullable=False)
+    identification_number = Column(Unicode(50), nullable=True)  # ΑΦΜ / ΑΔΤ / κωδικός ταυτοποίησης
+    email = Column(Unicode(255), nullable=True)
+    phone_number = Column(Unicode(20), nullable=True)
+    address = Column(Unicode(500), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    creator = relationship("User", back_populates="customers_created")
+    envelopes = relationship("Envelope", back_populates="customer")
+
+
 class Envelope(Base):
     __tablename__ = "envelopes"
 
     id = Column(UNIQUEIDENTIFIER, primary_key=True, default=generate_uuid)
     created_by = Column(UNIQUEIDENTIFIER, ForeignKey("users.id"), nullable=False)
+    customer_id = Column(UNIQUEIDENTIFIER, ForeignKey("customers.id"), nullable=True)
     title = Column(Unicode(255), nullable=False)
     reference_code = Column(Unicode(50), unique=True, nullable=False)
     status = Column(Unicode(20), nullable=False, default="pending")
     created_at = Column(DateTime, default=datetime.utcnow)
 
     creator = relationship("User", back_populates="envelopes_created")
+    customer = relationship("Customer", back_populates="envelopes")
     documents = relationship("Document", back_populates="envelope")
     recipients = relationship("EnvelopeRecipient", back_populates="envelope")
     audit_logs = relationship("AuditLog", back_populates="envelope")
@@ -69,6 +90,7 @@ class Document(Base):
     file_path = Column(Unicode(500), nullable=False)
     file_hash = Column(Unicode(255), nullable=True)
     signed_file_path = Column(Unicode(500), nullable=True)  # ΝΕΟ: σφραγισμένη (ορατά υπογεγραμμένη) έκδοση
+    pades_signed = Column(Boolean, nullable=False, default=False)  # True αν πέτυχε η ενσωματωμένη υπογραφή PAdES
     page_count = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -102,6 +124,28 @@ class Signature(Base):
     signed_at = Column(DateTime, default=datetime.utcnow)
 
     recipient = relationship("EnvelopeRecipient", back_populates="signature")
+
+
+class AdminSettings(Base):
+    """Καθολικές ρυθμίσεις (μία μοναδική γραμμή) για χρονοσήμανση (timestamp)
+    και ψηφιακό πιστοποιητικό, που χρησιμοποιούνται κατά τη σφράγιση εγγράφων."""
+    __tablename__ = "admin_settings"
+
+    id = Column(UNIQUEIDENTIFIER, primary_key=True, default=generate_uuid)
+
+    # Ρυθμίσεις χρονοσήμανσης (timestamp / TSA)
+    timestamp_enabled = Column(Boolean, nullable=False, default=False)
+    tsa_url = Column(Unicode(500), nullable=True)
+    tsa_username = Column(Unicode(255), nullable=True)
+    tsa_password = Column(Unicode(255), nullable=True)
+
+    # Ρυθμίσεις ψηφιακού πιστοποιητικού
+    certificate_common_name = Column(Unicode(255), nullable=True)
+    certificate_organization = Column(Unicode(255), nullable=True)
+    certificate_country = Column(Unicode(2), nullable=True)
+    certificate_valid_days = Column(Integer, nullable=False, default=365)
+
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class AuditLog(Base):
